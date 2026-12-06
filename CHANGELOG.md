@@ -1,6 +1,23 @@
 # Changelog
 
 
+## v0.3.0
+
+[compare changes](https://github.com/Aft1n/nuxt-local-model/compare/v0.2.2...v0.3.0)
+
+### 🚀 Enhancements
+
+- Modularize exports, harden security, add caching/limits/streaming and multi-runtime engines ([4186522](https://github.com/Aft1n/nuxt-local-model/commit/4186522))
+- **playground:** Showcase v0.3.0 caching, serverLimits, transferables, and modular browser-ai streaming ([8df5e29](https://github.com/Aft1n/nuxt-local-model/commit/8df5e29))
+
+### 📖 Documentation
+
+- Bring README up to date for v0.3.0 and allow node-llama-cpp builds in pnpm ([8d856e5](https://github.com/Aft1n/nuxt-local-model/commit/8d856e5))
+
+### ❤️ Contributors
+
+- Aft1n <aftinhb@gmail.com>
+
 ## v0.2.2
 
 [compare changes](https://github.com/Aft1n/nuxt-local-model/compare/v0.2.1...v0.2.2)
