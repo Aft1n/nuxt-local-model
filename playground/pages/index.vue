@@ -168,6 +168,12 @@
         <button class="primary" :disabled="browserBusy || !browserPrompt.trim()" @click="streamBrowserAi">
           {{ browserBusy ? "Streaming..." : "Stream in browser" }}
         </button>
+        <button v-if="browserBusy" class="secondary" type="button" @click="cancelBrowserAi">
+          Cancel
+        </button>
+        <span class="badge" :data-state="browserAiAvailability">
+          Chrome Built-in AI: {{ browserAiAvailabilityLabel }}
+        </span>
         <span class="status">
           status: {{ browserModelStatus.status.value }}
           <template v-if="browserModelStatus.device.value">({{ browserModelStatus.device.value }})</template>
@@ -175,10 +181,21 @@
         </span>
       </div>
 
+      <p v-if="browserAiHint" class="hint">
+        {{ browserAiHint }}
+      </p>
+
       <div v-if="browserReply || browserError" class="results">
         <div class="card">
           <div class="card-row">
-            <span>{{ browserError ? "Unavailable" : "Streamed reply" }}</span>
+            <span>
+              <template v-if="browserError">Error</template>
+              <template v-else>
+                Streamed reply
+                <template v-if="browserBackend === 'browser-ai'"> · Chrome Built-in AI</template>
+                <template v-else-if="browserBackend === 'server-fallback'"> · Server fallback</template>
+              </template>
+            </span>
           </div>
           <p>{{ browserError || browserReply }}</p>
         </div>
@@ -188,7 +205,8 @@
 </template>
 
 <script setup lang="ts">
-import { createBrowserAiRunner } from "../../src/runtime/engines/browser-ai"
+import { checkBrowserAiAvailability, createBrowserAiRunner } from "../../src/runtime/engines/browser-ai"
+import type { LocalModelRunner, LocalModelStreamChunk, LocalModelStreamOptions } from "../../src/runtime/types"
 
 type NoteItem = {
   id: string
@@ -251,6 +269,7 @@ watchEffect(() => {
 
 onMounted(() => {
   void refreshNotes()
+  void probeBrowserAi()
 })
 
 const searchResults = computed(() => searchData.value || [])
@@ -337,25 +356,137 @@ const browserPrompt = ref("Summarize why local inference in Nuxt is useful in tw
 const browserBusy = ref(false)
 const browserReply = ref("")
 const browserError = ref("")
+const browserAiAvailability = ref<"checking" | "available" | "downloadable" | "downloading" | "unavailable">("checking")
+const browserBackend = ref<"" | "browser-ai" | "server-fallback">("")
+const browserAbort = ref<AbortController | null>(null)
+
+const browserAiAvailabilityLabel = computed(() => {
+  switch (browserAiAvailability.value) {
+    case "checking":
+      return "checking..."
+    case "available":
+      return "available"
+    case "downloadable":
+      return "downloadable (falls back if stalled)"
+    case "downloading":
+      return "downloading (falls back if stalled)"
+    case "unavailable":
+      return "unavailable — auto server fallback ready"
+  }
+})
+
+const browserAiHint = computed(() => {
+  if (browserAiAvailability.value === "downloadable" || browserAiAvailability.value === "downloading") {
+    return "Chrome downloads Gemini Nano on-device (~2-4 GB, requires ~22 GB free disk space; inspect chrome://on-device-internals). If the download stalls at 0%, it automatically falls back to the Nuxt server."
+  }
+  if (browserAiAvailability.value === "unavailable") {
+    return "Chrome Built-in AI is unavailable in this browser, so requests automatically fall back to the Nuxt server embedding responder."
+  }
+  return ""
+})
+
+async function probeBrowserAi() {
+  browserAiAvailability.value = await checkBrowserAiAvailability({ timeoutMs: 3000 })
+}
+
+function createServerFallbackRunner(): LocalModelRunner {
+  async function* streamFallback(
+    input: unknown,
+    streamOptions: LocalModelStreamOptions = {},
+  ): AsyncIterable<LocalModelStreamChunk> {
+    const response = await fetch("/api/demo/browser-ai-fallback", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ prompt: String(input ?? "") }),
+      signal: streamOptions.signal,
+    })
+
+    if (!response.ok) {
+      const detail = await response.text().catch(() => "")
+      throw new Error(detail || response.statusText || "Server fallback request failed")
+    }
+
+    if (!response.body) {
+      const text = await response.text()
+      if (text) yield { token: text }
+      yield { token: "", done: true }
+      return
+    }
+
+    const reader = response.body.getReader()
+    const decoder = new TextDecoder()
+    try {
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
+        const chunk = decoder.decode(value, { stream: true })
+        if (chunk) yield { token: chunk }
+      }
+      const tail = decoder.decode()
+      if (tail) yield { token: tail }
+    } finally {
+      reader.releaseLock()
+    }
+    yield { token: "", done: true }
+  }
+
+  return Object.assign(
+    async (input: unknown) => {
+      let full = ""
+      for await (const chunk of streamFallback(input)) {
+        full += chunk.token
+      }
+      return full
+    },
+    {
+      stream: streamFallback,
+    },
+  ) as LocalModelRunner
+}
+
+function cancelBrowserAi() {
+  browserAbort.value?.abort()
+}
 
 async function streamBrowserAi() {
   const prompt = browserPrompt.value.trim()
   if (!prompt || browserBusy.value) return
+  const controller = new AbortController()
+  browserAbort.value = controller
   browserBusy.value = true
   browserReply.value = ""
   browserError.value = ""
+  browserBackend.value = ""
+  let usedFallback = false
+
   try {
-    const model = await createBrowserAiRunner({ name: "browserAi" })
+    const model = await createBrowserAiRunner({
+      name: "browserAi",
+      probeTimeoutMs: 3000,
+      createTimeoutMs: 8000,
+      signal: controller.signal,
+      fallback: "server-fallback",
+      loadFallback: async () => {
+        usedFallback = true
+        return createServerFallbackRunner()
+      },
+    })
+    browserBackend.value = usedFallback ? "server-fallback" : "browser-ai"
     if (model.stream) {
-      for await (const chunk of model.stream(prompt)) {
+      for await (const chunk of model.stream(prompt, { signal: controller.signal })) {
         browserReply.value += chunk.token
       }
     } else {
       browserReply.value = String(await model(prompt))
     }
   } catch (error) {
-    browserError.value = error instanceof Error ? error.message : String(error)
+    if (controller.signal.aborted || (error instanceof Error && error.name === "AbortError")) {
+      browserError.value = "Request cancelled."
+    } else {
+      browserError.value = error instanceof Error ? error.message : String(error)
+    }
   } finally {
+    browserAbort.value = null
     browserBusy.value = false
   }
 }
@@ -475,6 +606,45 @@ select:focus {
 .primary:disabled {
   opacity: 0.65;
   cursor: progress;
+}
+
+.secondary {
+  border: 1px solid #cbd5e1;
+  border-radius: 999px;
+  padding: 11px 16px;
+  background: #fff;
+  color: #334155;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  padding: 5px 12px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  background: #f1f5f9;
+  color: #334155;
+}
+
+.badge[data-state="available"] {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.badge[data-state="downloadable"],
+.badge[data-state="downloading"] {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.hint {
+  margin: 10px 0 0;
+  font-size: 0.85rem;
+  color: #64748b;
+  line-height: 1.5;
 }
 
 .status {

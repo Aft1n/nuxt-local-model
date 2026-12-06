@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { createBrowserAiRunner, checkBrowserAiAvailability } from "../../src/runtime/engines/browser-ai"
 import { createGgufRunner, resolveGgufSource } from "../../src/runtime/engines/gguf"
 import { createLiteRtRunner, negotiateLiteRtAccelerator, resetLiteRtCaches } from "../../src/runtime/engines/litert"
-import { resetModelStatuses } from "../../src/runtime/shared/model-status"
+import { getModelStatus, resetModelStatuses, updateModelStatus } from "../../src/runtime/shared/model-status"
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -220,5 +220,112 @@ describe("browser-ai engine adapter", () => {
 
     await runner.dispose?.()
     expect(destroy).toHaveBeenCalledTimes(1)
+  })
+
+  it("times out hanging LanguageModel.availability probes as unavailable", async () => {
+    vi.stubGlobal("window", {})
+    vi.stubGlobal("LanguageModel", {
+      availability: vi.fn(() => new Promise<string>(() => {})),
+      create: vi.fn(),
+    })
+
+    expect(await checkBrowserAiAvailability({ timeoutMs: 30 })).toBe("unavailable")
+  })
+
+  it("falls back when downloadprogress stalls at 0% and mirrors fallback status", async () => {
+    vi.stubGlobal("window", {})
+    let capturedSignal: AbortSignal | undefined
+    vi.stubGlobal("LanguageModel", {
+      availability: vi.fn(async () => "downloadable"),
+      create: vi.fn((opts?: { signal?: AbortSignal; monitor?: (target: EventTarget) => void }) => {
+        capturedSignal = opts?.signal
+        const target = new EventTarget()
+        opts?.monitor?.(target)
+        const progressEvt = new Event("downloadprogress") as Event & { loaded: number; total: number }
+        progressEvt.loaded = 0
+        progressEvt.total = 1
+        target.dispatchEvent(progressEvt)
+        return new Promise(() => {})
+      }),
+    })
+
+    const fallbackDispose = vi.fn(async () => {})
+    const loadFallback = vi.fn(async (alias: string) => {
+      updateModelStatus(alias, { status: "downloading", progress: 65, device: "wasm" })
+      expect(getModelStatus("summarize").status).toBe("downloading")
+      expect(getModelStatus("summarize").progress).toBe(65)
+      updateModelStatus(alias, { status: "ready", progress: 100, device: "wasm" })
+      return Object.assign(async () => "from-stalled-fallback", { dispose: fallbackDispose })
+    })
+
+    const runner = await createBrowserAiRunner({
+      name: "summarize",
+      fallback: "localChat",
+      createTimeoutMs: 40,
+      loadFallback,
+    })
+
+    expect(capturedSignal?.aborted).toBe(true)
+    expect(loadFallback).toHaveBeenCalledWith("localChat")
+    expect(getModelStatus("summarize").status).toBe("ready")
+    expect(getModelStatus("summarize").progress).toBe(100)
+    expect(getModelStatus("summarize").device).toBe("wasm")
+    expect(await runner("hi")).toBe("from-stalled-fallback")
+
+    await runner.dispose?.()
+    expect(fallbackDispose).toHaveBeenCalledTimes(1)
+  })
+
+  it("falls back on create() rejection and marks status ready when fallback is silent", async () => {
+    vi.stubGlobal("window", {})
+    vi.stubGlobal("LanguageModel", {
+      availability: vi.fn(async () => "available"),
+      create: vi.fn(async () => {
+        throw new Error("NotAllowedError: user gesture required")
+      }),
+    })
+
+    const loadFallback = vi.fn(async () => Object.assign(async () => "silent-fallback", {}))
+
+    const runner = await createBrowserAiRunner({
+      name: "summarize",
+      fallback: "server-fallback",
+      loadFallback,
+    })
+
+    expect(loadFallback).toHaveBeenCalledWith("server-fallback")
+    expect(getModelStatus("summarize").status).toBe("ready")
+    expect(getModelStatus("summarize").progress).toBe(100)
+    expect(await runner("hi")).toBe("silent-fallback")
+  })
+
+  it("streams from ReadableStream-based promptStreaming responses", async () => {
+    vi.stubGlobal("window", {})
+    const readable = new ReadableStream<string>({
+      start(controller) {
+        controller.enqueue("First ")
+        controller.enqueue("second")
+        controller.close()
+      },
+    })
+    // Ensure we exercise getReader() fallback rather than native Symbol.asyncIterator if present.
+    const readerOnlyStream = {
+      getReader: () => readable.getReader(),
+    } as unknown as ReadableStream<string>
+
+    vi.stubGlobal("LanguageModel", {
+      availability: vi.fn(async () => "available"),
+      create: vi.fn(async () => ({
+        prompt: vi.fn(async () => "First second"),
+        promptStreaming: () => readerOnlyStream,
+      })),
+    })
+
+    const runner = await createBrowserAiRunner({ name: "summarize" })
+    const tokens: string[] = []
+    for await (const chunk of runner.stream!("hello")) {
+      if (chunk.token) tokens.push(chunk.token)
+    }
+    expect(tokens).toEqual(["First ", "second"])
   })
 })
