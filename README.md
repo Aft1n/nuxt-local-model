@@ -13,22 +13,24 @@ Note: This package is under active development. Please open issues if you run in
 - [✨ &nbsp;Release Notes](/CHANGELOG.md)
 - [📖 &nbsp;Documentation](https://github.com/Aft1n/nuxt-local-model)
 
-A Nuxt module for easily integrating local Hugging Face transformer models into your Nuxt 4 application.
+A Nuxt module for local in-app AI inference in Nuxt 4 — supporting Hugging Face Transformers.js pipelines, typed ONNX Decision Models, and optional LiteRT (`.tflite`), GGUF (`node-llama-cpp` / `@wllama/wllama`), and Chrome Built-in AI (`browser-ai`) runtimes.
 
 ## Features
 
-- Easily use local models in your Nuxt app
-- Supports any Hugging Face task and model you want to configure
-- Auto-imported composable, `useLocalModel()` by default for frontend Vue code
-- Auto-imported `prewarmLocalModel()` helper for eager browser model loading
-- Server-safe helper, `getLocalModel()` for `server/api` and utilities
+- Easily run local models in your Nuxt app across client and server
+- Supports any Hugging Face Transformers.js task and model you want to configure
+- Local typed **Decision Models** (`useDecisionModel()`, `getDecisionModel()`) with auto-narrowed TypeScript answers, disk/browser caching, and SHA-256 integrity pinning
+- Reactive `useLocalModelStatus()` download progress with automatic WebGPU → WASM & quantized `dtype` negotiation
+- Token streaming (`.stream()`) and zero-copy transferable worker buffers (`transfer: "typed-array"`)
+- Production server governance via `serverLimits` (per-model concurrency semaphore, LRU `maxLoadedModels`, idle TTL eviction)
+- Optional multi-runtime engines: **LiteRT** (`@litertjs/core`), **GGUF** (`node-llama-cpp` + `@wllama/wllama`), and **Chrome Built-in AI** (`browser-ai` with automatic local fallback) + automatic Nitro WASM asset mounting
+- Modular subpath exports, `"sideEffects": false`, zero client bundle overhead for server-only apps, and hardened public runtime config redaction
+- Auto-imported `useLocalModel()`, `prewarmLocalModel()`, `useLocalModelStatus()`, and `useDecisionModel()` composables
+- Server-safe helpers `getLocalModel()` and `getDecisionModel()` for `server/api` and Nitro utilities
 - Explicit `serverPrewarm` and `browserPrewarm` controls instead of implicit startup warmup
-- Fully configurable via `nuxt.config.ts`
-- Supports changing model names, tasks, and settings per usage
-- Optional worker-backed execution on the server or in the browser
-- Server runtime support for Node, Bun, and Deno
-- Works across macOS, Linux, Windows, and Docker
-- Supports persistent model cache directories so models are not re-downloaded on every deploy
+- Optional worker-backed execution on the server (`node:worker_threads`) or in the browser (Web Workers)
+- Server runtime support for Node, Bun, and Deno across macOS, Linux, Windows, and Docker
+- Persistent model cache directories so models are not re-downloaded on every deploy
 
 ## Quick Setup
 
@@ -218,8 +220,19 @@ export default defineNuxtConfig({
     defaultTask: "feature-extraction", // default for aliases that do not override task
     serverPrewarm: false, // eager server-side prewarm: false, true, or a list of aliases
     serverWorker: true, // use a server worker thread so inference does not block the main server thread
+    serverLimits: {
+      maxLoadedModels: 2, // evict least-recently-used idle models from RAM
+      idleTimeoutMs: 5 * 60_000, // unload idle models after 5 minutes
+      maxConcurrency: 2, // cap concurrent inferences per model
+      queueTimeoutMs: 15_000, // reject queued requests after 15s
+    },
     browserWorker: false, // enable only if you intentionally want browser-side inference
     browserPrewarm: false, // eager browser-side prewarm: false, true, or a list of aliases
+    debug: false, // enable verbose debug logging in server/browser workers
+    features: {
+      transformers: true, // disable if using only decisionModels
+      decision: true, // disable if using only transformers/engines
+    },
     models: {
       embedding: {
         task: "feature-extraction", // embeddings usually use feature-extraction
@@ -387,12 +400,19 @@ export default defineNuxtConfig({
 })
 ```
 
-Remote `source` values resolve on first use and are fetched to memory per
-process (`.onnx` URLs download the weights; Hugging Face ids resolve to
-`…/resolve/<revision>/` and fetch from there). Nothing is persisted to
-`cacheDir` — `cacheDir` only applies to `models:` via Transformers.js.
-Pass `fetch` in the definition to proxy or authenticate those downloads.
-`revision` defaults to `main` — pin a commit for reproducible deploys.
+Remote `source` values resolve on first use and are loaded into memory per
+process by default (`.onnx` URLs download the weights; Hugging Face ids resolve
+to `…/resolve/<revision>/` and fetch from there). Set `cache: true` to persist
+downloaded files into `cacheDir` on the server or browser Cache Storage, and
+optionally pass `integrity` (`"sha256-..."` or a per-file map) to verify weights
+before caching or loading. Pass `fetch` in the definition to proxy or
+authenticate downloads. `revision` defaults to `main` — pin a commit for
+reproducible deploys.
+
+Configured `decisionModels` aliases are also generated into
+`NuxtDecisionModelRegistry` for autocomplete in `useDecisionModel("...")` and
+`getDecisionModel("...")`, and `decide()` narrows `choice` answers directly to
+the literal keys of each question's `criteria` without manual type assertions.
 
 Then evaluate it:
 
@@ -678,10 +698,10 @@ export default defineNuxtConfig({
 `runtimeConfig.public` is serialized to every client, so the module redacts
 server-only and sensitive fields from it:
 
-- `cacheDir`, `runtime`, `allowLocalModels`, `serverPrewarm`, `serverWorker`, `serverWorkerEntry` — server-only topology and filesystem paths
-- `models.*.options` secrets — `token`, `headers`, `cache_dir`, `local_files_only`, `session_options`
+- `cacheDir`, `runtime`, `allowLocalModels`, `serverPrewarm`, `serverWorker`, `serverWorkerEntry`, `serverLimits` — server-only topology, limits, and filesystem paths
+- `models.*.options` and `models.*.engineOptions` secrets — `token`, `headers`, `cache_dir`, `local_files_only`, `session_options`
 - `decisionModels.*.adapter` — resolved to an absolute build-machine path (only bundled presets like `"shared-prefix"` are published)
-- `decisionModels.*.sessionOptions` and `fetch` — may hold private-host credentials or non-serializable functions
+- `decisionModels.*.cacheDir`, `decisionModels.*.sessionOptions`, and `fetch` — server filesystem paths, private-host credentials, or non-serializable functions
 
 The full definitions live on the private `runtimeConfig.localModel`, which only
 the server bundle receives. Adapter specifiers are resolved to absolute paths
@@ -724,9 +744,10 @@ For model/task behavior and runtime options, see the official Transformers.js do
 
 ## Playground
 
-This package includes a minimal playground app with an embedding example inside `playground/`.
+This package includes a playground app inside `playground/` demonstrating both:
 
-The playground keeps the note list in the page and uses server routes for embeddings and search, so it demonstrates the server-backed flow end to end without a database.
+- Server-backed embeddings & in-memory semantic search (`/api/demo/notes`, `/api/demo/search`)
+- Message classification using the `hotchpotch/bekko-system-one-v0-17m` shared-prefix decision model (`/api/bekko`, `/api/triage`)
 
 Run it with:
 
@@ -737,7 +758,7 @@ npm run dev
 ## Notes
 
 - This module is intentionally generic and does not ship opinionated preset models.
-- The example playground shows how to wire an embedding model, but you can register any task/model combination supported by `@huggingface/transformers`.
+- You can register any task/model combination supported by `@huggingface/transformers`, local ONNX decision checkpoints, or opt into optional peer engines (`litert`, `gguf`, `browser-ai`).
 
 [npm-version-src]: https://img.shields.io/npm/v/nuxt-local-model?style=flat-square
 [npm-version-href]: https://www.npmjs.com/package/nuxt-local-model
