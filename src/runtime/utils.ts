@@ -4,9 +4,9 @@ import type {
   LocalModelDefinition,
   LocalModelModelRegistry,
   LocalModelPipelineLoadOptions,
-  LocalModelPipelineOptions,
   LocalModelRuntime,
   LocalModelRuntimeConfig,
+  LocalModelServerLimits,
   LocalModelSupportedRuntime,
 } from "./types"
 
@@ -23,10 +23,8 @@ export interface ResolvedLocalModelRuntimeConfig extends Omit<InternalLocalModel
   allowLocalModels: boolean
   serverPrewarm: boolean | string[]
   browserPrewarm: boolean | string[]
-}
-
-interface SplitUseOptionsResult {
-  loadOptions: LocalModelPipelineLoadOptions
+  serverLimits?: LocalModelServerLimits
+  debug: boolean
 }
 
 function readEnvValue(name: string) {
@@ -71,6 +69,12 @@ export function resolveCacheDir(cacheDir?: string) {
   return readEnvValue("NUXT_LOCAL_MODEL_CACHE_DIR") || "./.ai-models"
 }
 
+export function resolvePrewarmTargets(prewarm: boolean | string[], models: Record<string, unknown>): string[] {
+  if (prewarm === true) return Object.keys(models)
+  if (Array.isArray(prewarm)) return prewarm
+  return []
+}
+
 export function resolveRuntimeConfig(config?: InternalLocalModelRuntimeConfig): ResolvedLocalModelRuntimeConfig {
   return {
     runtime: detectLocalModelRuntime(config?.runtime ?? "auto"),
@@ -81,8 +85,11 @@ export function resolveRuntimeConfig(config?: InternalLocalModelRuntimeConfig): 
     serverPrewarm: config?.serverPrewarm ?? false,
     serverWorker: config?.serverWorker ?? false,
     serverWorkerEntry: config?.serverWorkerEntry,
+    serverLimits: config?.serverLimits,
     browserWorker: config?.browserWorker ?? false,
     browserPrewarm: config?.browserPrewarm ?? false,
+    debug: config?.debug ?? false,
+    features: config?.features,
     models: config?.models ?? {},
     decisionModels: config?.decisionModels ?? {},
   }
@@ -92,10 +99,14 @@ export async function applyLocalModelEnvironment(
   config: Pick<ResolvedLocalModelRuntimeConfig, "cacheDir" | "allowRemoteModels" | "allowLocalModels">,
 ) {
   const { env } = await import("@huggingface/transformers")
-  env.cacheDir = resolveCacheDir(config.cacheDir)
-  env.localModelPath = env.cacheDir
+  if (typeof window === "undefined") {
+    env.cacheDir = resolveCacheDir(config.cacheDir)
+    env.localModelPath = env.cacheDir
+    env.allowLocalModels = config.allowLocalModels
+  } else {
+    env.allowLocalModels = false
+  }
   env.allowRemoteModels = config.allowRemoteModels
-  env.allowLocalModels = config.allowLocalModels
 }
 
 export function canUseServerWorkerForRuntime(runtime: LocalModelSupportedRuntime) {
@@ -106,7 +117,7 @@ export function resolveModelDefinition(
   name: string,
   runtimeConfig: InternalLocalModelRuntimeConfig | undefined,
   loadOptions?: LocalModelPipelineLoadOptions,
-): LocalModelDefinition {
+): LocalModelDefinition & { task: string; model: string } {
   const resolved = resolveRuntimeConfig(runtimeConfig)
   const registryEntry = resolved.models?.[name]
 
@@ -115,10 +126,12 @@ export function resolveModelDefinition(
   }
 
   return {
-    task: registryEntry?.task || resolved.defaultTask || "feature-extraction",
-    model: registryEntry?.model || name,
+    ...registryEntry,
+    engine: registryEntry.engine ?? "transformers",
+    task: registryEntry.task || resolved.defaultTask || "feature-extraction",
+    model: registryEntry.model || registryEntry.source || name,
     options: {
-      ...(registryEntry?.options || {}),
+      ...registryEntry.options,
       ...loadOptions,
     },
   }

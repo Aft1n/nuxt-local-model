@@ -13,16 +13,44 @@ export function isHttpUrl(source: string): boolean {
 const HF_ID_RE = /^[\w.-]+\/[\w.-]+(?:@[\w.-]+(?:\/[\w.-]+)*)?$/
 
 /**
+ * Reject path traversal segments (`.` / `..`), null bytes, and backslashes in
+ * untrusted path-like fragments (HF ids, revisions, subdirs, manifest filenames).
+ */
+export function hasUnsafePathSegment(value: string): boolean {
+  if (!value || value.includes("\0") || value.includes("\\")) return true
+  const segments = value.split("/")
+  return segments.some(segment => segment === "." || segment === "..")
+}
+
+/**
+ * Validate a relative filename (e.g. `manifest.model_file` or `subdir`) so an
+ * untrusted manifest cannot escape its directory or redirect to another origin.
+ */
+export function assertSafeRelativePath(file: string, label = "model file"): string {
+  const trimmed = file.trim()
+  if (!trimmed) {
+    throw new Error(`Invalid ${label}: path must not be empty.`)
+  }
+  if (trimmed.includes("://") || trimmed.startsWith("/") || hasUnsafePathSegment(trimmed)) {
+    throw new Error(`Unsafe ${label} "${file}": must be a relative path without traversal segments.`)
+  }
+  return trimmed
+}
+
+/**
  * A bare Hugging Face id such as `my-org/my-decision-model`, with an
- * optional `@revision` suffix. Local paths and URLs are rejected: a `/` inside a
- * path is not enough, the id must be exactly one or two path segments and must
- * not carry a scheme.
+ * optional `@revision` suffix. Local paths, URLs, and traversal segments are
+ * rejected.
  */
 export function isHfId(source: string): boolean {
   if (isHttpUrl(source) || source.includes("://")) return false
   // Local paths stay local: `./`, `../`, `/`, `~/` and `\` never name Hub repos.
   if (/^[./\\~]/.test(source) || source.includes("\\")) return false
-  return HF_ID_RE.test(source)
+  if (!HF_ID_RE.test(source)) return false
+  const [id, revision] = source.split("@") as [string, string | undefined]
+  if (hasUnsafePathSegment(id)) return false
+  if (revision !== undefined && hasUnsafePathSegment(revision)) return false
+  return true
 }
 
 export interface ResolveDecisionSourceOptions {
@@ -49,6 +77,9 @@ export function resolveDecisionSource(
   }
   const [id, inlineRevision] = source.split("@") as [string, string | undefined]
   const revision = inlineRevision ?? options.revision ?? "main"
+  if (hasUnsafePathSegment(revision) || revision.startsWith("/") || revision.includes("://")) {
+    throw new Error(`Unsafe Hugging Face revision "${revision}".`)
+  }
   if (options.cacheDir) {
     return `${options.cacheDir.replace(/\/+$/, "")}/${id}/${revision}`
   }
@@ -65,6 +96,8 @@ export function resolveModelFile(base: string, manifestModelFile?: string): stri
   if (/\.onnx$/i.test(base) || /\.onnx([?#].*)?$/i.test(base)) {
     return base
   }
-  const file = manifestModelFile ?? "model.onnx"
+  const file = manifestModelFile === undefined
+    ? "model.onnx"
+    : assertSafeRelativePath(manifestModelFile, "manifest model_file")
   return `${base.replace(/\/+$/, "")}/${file.replace(/^\/+/, "")}`
 }

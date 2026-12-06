@@ -28,4 +28,13 @@ describe("serializeWorkerResult", () => {
 
     expect(result).toEqual([[1, 2, 3]])
   })
+
+  it("handles circular references, BigInt64Array, and DataView safely", () => {
+    const cyclic: Record<string, unknown> = { ok: true }
+    cyclic.self = cyclic
+    expect(serializeWorkerResult(cyclic)).toEqual({ ok: true, self: "[Circular]" })
+    expect(serializeWorkerResult(new BigInt64Array([1n, 2n]))).toEqual([1, 2])
+    const buf = new Uint8Array([4, 5, 6]).buffer
+    expect(serializeWorkerResult(new DataView(buf))).toEqual([4, 5, 6])
+  })
 })

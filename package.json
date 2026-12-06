@@ -13,6 +13,7 @@
     "assets"
   ],
   "type": "module",
+  "sideEffects": false,
   "main": "./dist/module.mjs",
   "module": "./dist/module.mjs",
   "types": "./dist/module.d.mts",
@@ -21,13 +22,57 @@
       "types": "./dist/module.d.mts",
       "import": "./dist/module.mjs"
     },
+    "./config": {
+      "types": "./dist/runtime/config.d.ts",
+      "import": "./dist/runtime/config.js"
+    },
     "./client": {
       "types": "./dist/runtime/composables/useLocalModel.d.ts",
       "import": "./dist/runtime/composables/useLocalModel.js"
     },
+    "./status": {
+      "types": "./dist/runtime/composables/useLocalModelStatus.d.ts",
+      "import": "./dist/runtime/composables/useLocalModelStatus.js"
+    },
     "./server": {
       "types": "./dist/runtime/server/index.d.ts",
       "import": "./dist/runtime/server/index.js"
+    },
+    "./server/transformers": {
+      "types": "./dist/runtime/server/transformers.d.ts",
+      "import": "./dist/runtime/server/transformers.js"
+    },
+    "./decision": {
+      "types": "./dist/runtime/composables/useDecisionModel.d.ts",
+      "import": "./dist/runtime/composables/useDecisionModel.js"
+    },
+    "./decision/server": {
+      "types": "./dist/runtime/server/decision-model.d.ts",
+      "import": "./dist/runtime/server/decision-model.js"
+    },
+    "./decision/onnx": {
+      "types": "./dist/runtime/shared/decision-onnx.d.ts",
+      "import": "./dist/runtime/shared/decision-onnx.js"
+    },
+    "./decision/shared-prefix": {
+      "types": "./dist/runtime/shared/decision-shared-prefix.d.ts",
+      "import": "./dist/runtime/shared/decision-shared-prefix.js"
+    },
+    "./decision/validate": {
+      "types": "./dist/runtime/shared/decision-validate.d.ts",
+      "import": "./dist/runtime/shared/decision-validate.js"
+    },
+    "./engines/litert": {
+      "types": "./dist/runtime/engines/litert.d.ts",
+      "import": "./dist/runtime/engines/litert.js"
+    },
+    "./engines/gguf": {
+      "types": "./dist/runtime/engines/gguf.d.ts",
+      "import": "./dist/runtime/engines/gguf.js"
+    },
+    "./engines/browser-ai": {
+      "types": "./dist/runtime/engines/browser-ai.d.ts",
+      "import": "./dist/runtime/engines/browser-ai.js"
     }
   },
   "publishConfig": {
@@ -50,25 +95,48 @@
     "test:types": "vue-tsc --noEmit && nuxt prepare playground && cd playground && vue-tsc --noEmit"
   },
   "dependencies": {
-    "@huggingface/transformers": "^4.3.0",
-    "onnxruntime-node": "^1.24.3"
+    "@huggingface/transformers": "^4.3.2",
+    "onnxruntime-node": "1.30.0"
   },
   "devDependencies": {
     "@huggingface/tokenizers": "^0.2.0",
-    "@nuxt/kit": "^4.5.2",
-    "@nuxt/module-builder": "^1.0.3",
-    "@nuxt/schema": "^4.5.2",
-    "@nuxt/test-utils": "^4.3.3",
-    "@types/node": "^26.6.4",
+    "@nuxt/kit": "^4.7.1",
+    "@nuxt/module-builder": "^1.0.4",
+    "@nuxt/schema": "^4.7.1",
+    "@nuxt/test-utils": "^4.4.0",
+    "@types/node": "^26.6.11",
     "changelogen": "^0.6.2",
-    "nuxt": "^4.5.2",
-    "oxlint": "^1.57.0",
+    "nuxt": "^4.7.1",
+    "oxlint": "^1.96.0",
     "typescript": "^5.9.3",
-    "vitest": "^5.0.3",
-    "vue-tsc": "^3.2.6"
+    "vitest": "^5.1.2",
+    "vue": "^3.5.47",
+    "vue-tsc": "^3.3.14"
   },
   "peerDependencies": {
-    "nuxt": ">=4.0.0"
+    "nuxt": ">=4.0.0",
+    "onnxruntime-web": ">=1.20.0",
+    "@huggingface/tokenizers": ">=0.2.0",
+    "@litertjs/core": ">=2.0.0",
+    "node-llama-cpp": ">=3.0.0",
+    "@wllama/wllama": ">=2.0.0"
+  },
+  "peerDependenciesMeta": {
+    "onnxruntime-web": {
+      "optional": true
+    },
+    "@huggingface/tokenizers": {
+      "optional": true
+    },
+    "@litertjs/core": {
+      "optional": true
+    },
+    "node-llama-cpp": {
+      "optional": true
+    },
+    "@wllama/wllama": {
+      "optional": true
+    }
   },
   "trustedDependencies": [
     "@parcel/watcher",

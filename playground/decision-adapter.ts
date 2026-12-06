@@ -1,8 +1,10 @@
 import type {
   DecisionAnswer,
   DecisionAnswers,
+  DecisionAnswersFor,
   DecisionModelAdapter,
   DecisionModelLoadOptions,
+  DecisionQuestionMap,
   DecisionRequest,
   DecisionResult,
 } from "../src/runtime/types"
@@ -45,7 +47,9 @@ export function createPlaygroundDecisionAdapter(
   _options: DecisionModelLoadOptions,
 ): DecisionModelAdapter {
   return {
-    async decide(request: DecisionRequest): Promise<DecisionResult> {
+    async decide<const TQuestions extends DecisionQuestionMap>(
+      request: DecisionRequest<TQuestions>,
+    ): Promise<DecisionResult<TQuestions>> {
       const state = typeof request.state === "string" ? request.state : JSON.stringify(request.state)
       const answers: DecisionAnswers = {}
 
@@ -94,7 +98,7 @@ export function createPlaygroundDecisionAdapter(
       }
 
       return {
-        answers,
+        answers: answers as DecisionAnswersFor<TQuestions>,
         usage: { stateTokens: state.length, truncated: false },
       }
     },

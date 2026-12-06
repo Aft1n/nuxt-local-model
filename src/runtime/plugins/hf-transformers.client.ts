@@ -1,22 +1,16 @@
 import { defineNuxtPlugin, useRuntimeConfig } from "nuxt/app"
-import { applyLocalModelEnvironment, type InternalLocalModelRuntimeConfig, resolveRuntimeConfig } from "../utils"
+import { type InternalLocalModelRuntimeConfig, resolvePrewarmTargets, resolveRuntimeConfig } from "../utils"
 
-function resolvePrewarmTargets(prewarm: boolean | string[], models: Record<string, unknown>) {
-  if (prewarm === true) return Object.keys(models)
-  if (Array.isArray(prewarm)) return prewarm
-  return []
-}
-
-export default defineNuxtPlugin(async (nuxtApp) => {
+/**
+ * Only registered by the module when `browserPrewarm` has valid model targets.
+ * Intentionally does NOT import `@huggingface/transformers` during plugin setup
+ * so initial hydration stays completely unblocked; environment setup happens
+ * lazily inside `prewarmLocalModel` on idle after `app:mounted`.
+ */
+export default defineNuxtPlugin((nuxtApp) => {
   const runtimeConfig = useRuntimeConfig()
   const publicRuntimeConfig = runtimeConfig.public as { localModel?: InternalLocalModelRuntimeConfig }
   const localModel = resolveRuntimeConfig(publicRuntimeConfig.localModel)
-
-  await applyLocalModelEnvironment({
-    cacheDir: localModel.cacheDir,
-    allowRemoteModels: localModel.allowRemoteModels,
-    allowLocalModels: false,
-  })
 
   const targets = resolvePrewarmTargets(localModel.browserPrewarm, localModel.models)
     .filter(name => name in (localModel.models || {}))

@@ -5,10 +5,38 @@ export type LocalModelRuntime = "auto" | LocalModelSupportedRuntime
 export type LocalModelKnownTask = TransformersPipelineType
 export type LocalModelTask = LocalModelKnownTask | (string & {})
 
+export type LocalModelEngine = "transformers" | "litert" | "gguf" | "browser-ai"
+export type LocalModelLoadPhase = "idle" | "probing" | "downloading" | "loading" | "ready" | "error"
+export type LocalModelDevice = "webgpu" | "webnn" | "wasm" | "cpu" | "browser-ai"
+export type LocalModelTransferMode = "json" | "typed-array"
+
+export interface LocalModelStreamChunk {
+  token: string
+  done?: boolean
+}
+
+export type LocalModelStreamOptions = Record<string, unknown> & {
+  signal?: AbortSignal
+}
+
+export interface LocalModelStatusSnapshot {
+  name: string
+  status: LocalModelLoadPhase
+  progress: number
+  loadedBytes: number
+  totalBytes: number
+  file?: string
+  device?: LocalModelDevice
+  dtype?: string
+  error?: Error
+}
+
 type LocalModelCallable = (...args: unknown[]) => Promise<unknown>
 
 export type LocalModelPipeline = LocalModelCallable & {
   dispose?: () => Promise<void> | void
+  stream?: (input: unknown, options?: LocalModelStreamOptions) => AsyncIterable<LocalModelStreamChunk>
+  tokenizer?: unknown
 }
 export type LocalModelPipelineLoadOptions = PretrainedModelOptions
 export type LocalModelPrewarmTargets = boolean | string[]
@@ -52,10 +80,10 @@ export interface DecisionNoulAnswer extends DecisionAnswerBase {
   noul: number
 }
 
-export interface DecisionChoiceAnswer extends DecisionAnswerBase {
+export interface DecisionChoiceAnswer<TChoice extends string = string> extends DecisionAnswerBase {
   type: "choice"
-  choice: string
-  probabilities: Record<string, number>
+  choice: TChoice
+  probabilities: Record<TChoice, number>
   confidence?: number
 }
 
@@ -71,9 +99,30 @@ export interface DecisionScoreAnswer extends DecisionAnswerBase {
 export type DecisionAnswer = DecisionNoulAnswer | DecisionChoiceAnswer | DecisionScoreAnswer
 export type DecisionAnswers = Record<string, DecisionAnswer>
 
-export interface DecisionRequest {
+/**
+ * Narrow a single answer's TypeScript type directly from its question schema.
+ * When `Q` is a concrete `choice` question, `choice` and `probabilities` keys
+ * are narrowed to `keyof Q["criteria"] & string`.
+ */
+export type DecisionAnswerForQuestion<Q extends DecisionQuestion> =
+  Q extends { type: "noul" }
+    ? DecisionNoulAnswer
+    : Q extends { type: "choice"; criteria: infer TCriteria extends Record<string, string> }
+      ? string extends keyof TCriteria
+        ? DecisionChoiceAnswer
+        : DecisionChoiceAnswer<keyof TCriteria & string>
+      : Q extends { type: "score" }
+        ? DecisionScoreAnswer
+        : DecisionAnswer
+
+export type DecisionAnswersFor<TQuestions extends DecisionQuestionMap> =
+  string extends keyof TQuestions
+    ? DecisionAnswers
+    : { [K in keyof TQuestions]: DecisionAnswerForQuestion<TQuestions[K]> }
+
+export interface DecisionRequest<TQuestions extends DecisionQuestionMap = DecisionQuestionMap> {
   state: DecisionModelState
-  questions: DecisionQuestionMap
+  questions: TQuestions
 }
 
 export interface DecisionUsage {
@@ -81,8 +130,8 @@ export interface DecisionUsage {
   truncated?: boolean
 }
 
-export interface DecisionResult {
-  answers: DecisionAnswers
+export interface DecisionResult<TQuestions extends DecisionQuestionMap = DecisionQuestionMap> {
+  answers: DecisionAnswersFor<TQuestions>
   usage?: DecisionUsage
 }
 
@@ -98,7 +147,10 @@ export interface DecisionDecideOptions {
  * they want a different runtime.
  */
 export interface DecisionModelAdapter {
-  decide(request: DecisionRequest, options?: DecisionDecideOptions): Promise<DecisionResult>
+  decide<const TQuestions extends DecisionQuestionMap>(
+    request: DecisionRequest<TQuestions>,
+    options?: DecisionDecideOptions,
+  ): Promise<DecisionResult<TQuestions>>
   dispose?(): Promise<void> | void
 }
 
@@ -108,8 +160,6 @@ export interface DecisionModelLoadOptions {
    * a full `https://` URL (`.onnx` file or a shared-prefix manifest directory),
    * or a Hugging Face id such as `my-org/my-decision-model`
    * (optionally `id@revision`) resolved to `…/resolve/<revision>/`.
-   * Shared-prefix models point at the manifest directory (or the HF id);
-   * the adapter reads `manifest.json` + tokenizer + model from it.
    */
   source: string
   /**
@@ -119,10 +169,24 @@ export interface DecisionModelLoadOptions {
   revision?: string
   /**
    * Export subdirectory inside the repo for bare HF ids with the
-   * shared-prefix adapter (default `onnx/`). Full URLs and local paths
-   * already point at the directory, so they ignore it.
+   * shared-prefix adapter (default `onnx/`).
    */
   subdir?: string
+  /**
+   * Persist downloaded remote assets to `cacheDir` on the server or browser
+   * Cache Storage so restarts do not re-download model weights.
+   */
+  cache?: boolean
+  /**
+   * Override the server directory used to persist cached decision model files.
+   * Defaults to `localModel.cacheDir` when `cache: true`.
+   */
+  cacheDir?: string
+  /**
+   * Optional SHA-256 integrity pin(s), e.g. `"sha256-<hex-or-base64>"` for the
+   * primary `.onnx` file or `{ "model.onnx": "sha256-...", "manifest.json": "sha256-..." }`.
+   */
+  integrity?: string | Record<string, string>
   /**
    * Fetch implementation used to download remote models. Defaults to
    * `globalThis.fetch`; injectable for tests and for hosts proxying weights.
@@ -130,8 +194,7 @@ export interface DecisionModelLoadOptions {
   fetch?: typeof fetch
   /**
    * Adapter factory path, resolved at runtime — or `"shared-prefix"` for the
-   * bundled manifest-directory adapter, which runs exports with one prompt
-   * prefix per question. Defaults to the module's bundled ONNX adapter.
+   * bundled manifest-directory adapter. Defaults to the module's bundled ONNX adapter.
    */
   adapter?: string
   /**
@@ -140,9 +203,7 @@ export interface DecisionModelLoadOptions {
    */
   tokenizer?: string
   /**
-   * ONNX output name -> question id map. Only read by the bundled ONNX adapter:
-   * real checkpoints name their outputs `logits`, `choice_0`, `head`, or
-   * `output.1` rather than after the question id.
+   * ONNX output name -> question id map.
    */
   outputMap?: Record<string, string>
   /** Token budget passed to the tokenizer as its truncation limit. */
@@ -156,14 +217,19 @@ export type DecisionModelDefinition = DecisionModelLoadOptions
 export type DecisionModelRegistry = Record<string, DecisionModelDefinition>
 
 type NuxtLocalModelRegistrySentinel = "__nuxt_local_model_registry__"
+type NuxtDecisionModelRegistrySentinel = "__nuxt_decision_model_registry__"
 
 declare global {
   interface NuxtLocalModelRegistry {
     __nuxt_local_model_registry__?: never
   }
+  interface NuxtDecisionModelRegistry {
+    __nuxt_decision_model_registry__?: never
+  }
 }
 
 type ConfiguredLocalModelName = Exclude<keyof NuxtLocalModelRegistry, NuxtLocalModelRegistrySentinel> & string
+type ConfiguredDecisionModelName = Exclude<keyof NuxtDecisionModelRegistry, NuxtDecisionModelRegistrySentinel> & string
 
 type LocalModelTaskCallOptionsMap = {
   "automatic-speech-recognition": NonNullable<Parameters<TransformersAllTasks["automatic-speech-recognition"]>[1]>
@@ -190,14 +256,21 @@ export type LocalModelPipelineOptions<TTask extends LocalModelTask = LocalModelT
     : Record<string, unknown>
 
 export type LocalModelResolvedModel<TTask extends LocalModelTask = LocalModelTask> =
-  [LocalModelKnownPipeline<TTask>] extends [never]
+  ([LocalModelKnownPipeline<TTask>] extends [never]
     ? LocalModelRunner
-    : LocalModelKnownPipeline<TTask>
+    : LocalModelKnownPipeline<TTask>) & {
+    stream?: (input: unknown, options?: LocalModelStreamOptions) => AsyncIterable<LocalModelStreamChunk>
+  }
 
 export type LocalModelName =
   ConfiguredLocalModelName extends never
     ? string
     : ConfiguredLocalModelName | (string & {})
+
+export type DecisionModelName =
+  ConfiguredDecisionModelName extends never
+    ? string
+    : ConfiguredDecisionModelName | (string & {})
 
 export type LocalModelTaskForName<TName extends string> =
   TName extends ConfiguredLocalModelName
@@ -219,14 +292,44 @@ export type LocalModelResolvedModelForName<TName extends string> =
       : LocalModelRunner
 
 export interface LocalModelDefinition<TTask extends LocalModelTask = LocalModelTask> {
-  task: TTask
-  model: string
+  /** Execution engine for this alias. Defaults to `"transformers"`. */
+  engine?: LocalModelEngine
+  task?: TTask
+  model?: string
+  /** Source path, URL, or Hugging Face specifier for `litert` / `gguf` engines. */
+  source?: string
+  /** Preferred hardware accelerator for LiteRT (`"auto"` probes WebGPU -> WebNN -> WASM). */
+  accelerator?: "auto" | "webgpu" | "webnn" | "wasm"
+  /** Override base URL for engine WASM assets (`litert` or `gguf` browser worker). */
+  wasmPath?: string
+  /** Fallback alias in `models` when `engine: "browser-ai"` is unavailable. */
+  fallback?: string
+  /** Optional engine-specific initialization options. */
+  engineOptions?: Record<string, unknown>
   options?: LocalModelPipelineLoadOptions
 }
 
 export type LocalModelModelRegistry = Record<string, LocalModelDefinition>
 
 export type LocalModelAliases<T extends Pick<LocalModelRuntimeConfig, "models">> = keyof NonNullable<T["models"]> & string
+
+export interface LocalModelFeatures {
+  /** Enable Hugging Face Transformers pipelines (`useLocalModel`, `prewarmLocalModel`). Defaults to `true`. */
+  transformers?: boolean
+  /** Enable local ONNX decision models (`useDecisionModel`). Defaults to `true`. */
+  decision?: boolean
+}
+
+export interface LocalModelServerLimits {
+  /** Maximum number of simultaneously loaded server models before LRU idle eviction kicks in. */
+  maxLoadedModels?: number
+  /** Idle timeout in ms before an unused server model is disposed to reclaim memory. */
+  idleTimeoutMs?: number
+  /** Maximum concurrent inferences allowed per model on the server. */
+  maxConcurrency?: number
+  /** Maximum time in ms a queued inference waits for a concurrency slot before failing. */
+  queueTimeoutMs?: number
+}
 
 export interface LocalModelRuntimeConfig<TModels extends LocalModelModelRegistry = LocalModelModelRegistry> {
   runtime?: LocalModelRuntime
@@ -236,8 +339,11 @@ export interface LocalModelRuntimeConfig<TModels extends LocalModelModelRegistry
   defaultTask?: LocalModelTask
   serverPrewarm?: LocalModelPrewarmTargets
   serverWorker?: boolean
+  serverLimits?: LocalModelServerLimits
   browserWorker?: boolean
   browserPrewarm?: LocalModelPrewarmTargets
+  debug?: boolean
+  features?: LocalModelFeatures
   models?: TModels
   decisionModels?: DecisionModelRegistry
 }
@@ -246,6 +352,5 @@ export type LocalModelConfig<TModels extends LocalModelModelRegistry = LocalMode
 
 export type LocalModelRunner = LocalModelCallable & {
   dispose?: () => Promise<void> | void
+  stream?: (input: unknown, options?: LocalModelStreamOptions) => AsyncIterable<LocalModelStreamChunk>
 }
-
-export {}

@@ -30,7 +30,7 @@ function stubOutputs(outputs: Record<string, StubTensor | number[]>) {
   )
 }
 
-const encode = vi.fn(async (text: string) => ({
+const encode = vi.fn(async (_text: string) => ({
   input_ids: { data: Float32Array.from([1, 2, 3]), dims: [1, 3] },
   attention_mask: { data: Float32Array.from([1, 1, 1]), dims: [1, 3] },
 }))

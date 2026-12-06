@@ -555,13 +555,133 @@ export default defineEventHandler(async (event) => {
 })
 ```
 
+### Modular Subpath Imports & Feature Toggles
+
+Every subsystem can be imported directly without pulling unrelated runtimes, and the package declares `"sideEffects": false` for aggressive tree-shaking:
+
+- `nuxt-local-model/client` — `useLocalModel`, `prewarmLocalModel`, `useLocalModelStatus`
+- `nuxt-local-model/status` — `useLocalModelStatus` (reactive browser download progress & negotiated device)
+- `nuxt-local-model/server` — `getLocalModel`, `resetLocalModelCache`, `getDecisionModel`, `resetDecisionModelCache`
+- `nuxt-local-model/server/transformers` — server-only `getLocalModel` / `resetLocalModelCache` without decision model code
+- `nuxt-local-model/decision` — `useDecisionModel` without Transformers.js pipeline code
+- `nuxt-local-model/decision/server` — server-only `getDecisionModel`
+- `nuxt-local-model/decision/onnx` — standalone default ONNX decision adapter
+- `nuxt-local-model/decision/shared-prefix` — standalone shared-prefix decision adapter
+- `nuxt-local-model/decision/validate` — zero-dependency request/question validator
+- `nuxt-local-model/engines/litert` — standalone `@litertjs/core` `.tflite` browser adapter
+- `nuxt-local-model/engines/gguf` — standalone universal GGUF adapter (`node-llama-cpp` + `@wllama/wllama`)
+- `nuxt-local-model/engines/browser-ai` — standalone Chrome Built-in AI adapter with fallback
+- `nuxt-local-model/config` — zero-dependency `defineLocalModelConfig` and TypeScript types
+
+You can also disable unused subsystems in `nuxt.config.ts`:
+
+```ts
+export default defineNuxtConfig({
+  modules: ["nuxt-local-model"],
+  localModel: {
+    features: {
+      transformers: true,
+      decision: false,
+    },
+  },
+})
+```
+
+### Browser Download Progress, WebGPU Negotiation & Streaming
+
+`useLocalModelStatus(alias)` tracks reactive download progress, negotiated hardware (`webgpu` → `wasm`), and quantized `dtype` (`fp16`/`q4`/`q8` based on `navigator.deviceMemory`). Pipelines also expose `.stream(input, options)` and zero-copy worker buffers (`transfer: "typed-array"`):
+
+```vue
+<script setup lang="ts">
+const { status, progress, device } = useLocalModelStatus("chat")
+const chat = await useLocalModel("chat")
+
+const reply = ref("")
+for await (const chunk of chat.stream?.("Summarize Nuxt Nitro.") ?? []) {
+  reply.value += chunk.token
+}
+
+// Zero-copy TypedArray transfer across Web Workers / Node worker threads:
+const embedder = await useLocalModel("embedding")
+const vector = await embedder("hello", { transfer: "typed-array" })
+</script>
+```
+
+### Server Concurrency Limits & Idle Eviction
+
+Prevent OOM restarts and CPU thrashing in production with `serverLimits`:
+
+```ts
+export default defineNuxtConfig({
+  localModel: {
+    serverLimits: {
+      maxLoadedModels: 2,
+      idleTimeoutMs: 5 * 60_000,
+      maxConcurrency: 2,
+      queueTimeoutMs: 15_000,
+    },
+  },
+})
+```
+
+### Decision Model Caching & SHA-256 Integrity
+
+Enable persistent caching (`cacheDir` on server, Cache Storage in browser) and supply-chain verification on `decisionModels`:
+
+```ts
+export default defineNuxtConfig({
+  localModel: {
+    decisionModels: {
+      bekko: {
+        source: "hotchpotch/bekko-system-one-v0-17m",
+        subdir: "onnx_browser",
+        adapter: "shared-prefix",
+        revision: "b886a1f9b91f4e8368d7830080d52d955e2c8dfa",
+        cache: true,
+        integrity: {
+          "model.onnx": "sha256-...",
+        },
+      },
+    },
+  },
+})
+```
+
+### Multi-Runtime Engines (`litert`, `gguf`, `browser-ai`)
+
+Alongside the default `"transformers"` engine, aliases in `localModel.models` can opt into optional peer engines. WASM assets for `@litertjs/core` and `@wllama/wllama` are mounted automatically via Nitro `publicAssets` when configured:
+
+```ts
+export default defineNuxtConfig({
+  localModel: {
+    models: {
+      vision: {
+        engine: "litert", // optional peer: @litertjs/core (.tflite in browser)
+        source: "/models/mobilenet_v3.tflite",
+        accelerator: "auto", // probes WebGPU -> WebNN -> WASM
+      },
+      localLlm: {
+        engine: "gguf", // optional peers: node-llama-cpp (server) & @wllama/wllama (browser)
+        source: "Qwen/Qwen2.5-0.5B-Instruct-GGUF/qwen2.5-0.5b-instruct-q4_k_m.gguf",
+      },
+      instantSummary: {
+        engine: "browser-ai", // Chrome Built-in LanguageModel API (0-byte download)
+        fallback: "localLlm", // automatic fallback when unsupported or on server
+      },
+    },
+  },
+})
+```
+
 ### Config Visibility
 
 `runtimeConfig.public` is serialized to every client, so the module redacts
-server-only fields from it:
+server-only and sensitive fields from it:
 
-- `decisionModels.*.adapter` — resolved to an absolute build-machine path
-- `decisionModels.*.sessionOptions` — may hold private-host credentials
+- `cacheDir`, `runtime`, `allowLocalModels`, `serverPrewarm`, `serverWorker`, `serverWorkerEntry` — server-only topology and filesystem paths
+- `models.*.options` secrets — `token`, `headers`, `cache_dir`, `local_files_only`, `session_options`
+- `decisionModels.*.adapter` — resolved to an absolute build-machine path (only bundled presets like `"shared-prefix"` are published)
+- `decisionModels.*.sessionOptions` and `fetch` — may hold private-host credentials or non-serializable functions
 
 The full definitions live on the private `runtimeConfig.localModel`, which only
 the server bundle receives. Adapter specifiers are resolved to absolute paths

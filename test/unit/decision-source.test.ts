@@ -41,4 +41,12 @@ describe("decision source resolution", () => {
     expect(resolveModelFile("./models/triage")).toBe("./models/triage/model.onnx")
     expect(resolveModelFile("https://example.com/x/model.onnx")).toBe("https://example.com/x/model.onnx")
   })
+
+  it("rejects path traversal in HF ids, revisions, and manifest model files", () => {
+    expect(isHfId("org/..")).toBe(false)
+    expect(isHfId("org/repo@../../secret")).toBe(false)
+    expect(() => resolveDecisionSource("org/repo", { revision: "../../etc/passwd" })).toThrow(/Unsafe/)
+    expect(() => resolveModelFile("./models/triage", "../../etc/passwd")).toThrow(/Unsafe/)
+    expect(() => resolveModelFile("https://example.com/models/", "https://evil.com/model.onnx")).toThrow(/Unsafe/)
+  })
 })

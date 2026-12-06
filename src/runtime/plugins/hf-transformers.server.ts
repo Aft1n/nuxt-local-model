@@ -1,7 +1,7 @@
 import { defineNuxtPlugin, useRuntimeConfig } from "nuxt/app"
 import { readdir, stat } from "node:fs/promises"
 import { setLocalModelRuntimeConfig } from "../shared/local-model"
-import { applyLocalModelEnvironment, type InternalLocalModelRuntimeConfig, resolveRuntimeConfig } from "../utils"
+import { type InternalLocalModelRuntimeConfig, resolveRuntimeConfig } from "../utils"
 
 async function countCachedEntries(cacheDir: string) {
   try {
@@ -13,25 +13,28 @@ async function countCachedEntries(cacheDir: string) {
 }
 
 export default defineNuxtPlugin(async () => {
-  const runtimeConfig = useRuntimeConfig()
-  const publicRuntimeConfig = runtimeConfig.public as { localModel?: InternalLocalModelRuntimeConfig }
-  const localModel = resolveRuntimeConfig(publicRuntimeConfig.localModel)
+  const runtimeConfig = useRuntimeConfig() as {
+    localModel?: InternalLocalModelRuntimeConfig
+    public?: { localModel?: InternalLocalModelRuntimeConfig }
+  }
+  // Prefer the unredacted private runtime config so SSR startup never
+  // overwrites server-only fields (worker entry, custom adapters, credentials)
+  // with the redacted public copy.
+  const sourceConfig = runtimeConfig.localModel ?? runtimeConfig.public?.localModel
+  const localModel = resolveRuntimeConfig(sourceConfig)
 
-  await applyLocalModelEnvironment(localModel)
   setLocalModelRuntimeConfig(localModel)
 
-  const modelNames = Object.keys(localModel.models || {})
-  const cacheStatBefore = await stat(localModel.cacheDir).catch(() => null)
-  const cachedEntriesBefore = cacheStatBefore?.isDirectory() ? await countCachedEntries(localModel.cacheDir) : 0
-  const cacheStatus =
-    cachedEntriesBefore > 0
-      ? `✅ found ${cachedEntriesBefore} cached model entr${cachedEntriesBefore === 1 ? "y" : "ies"} at ${localModel.cacheDir}`
-      : `⬇️ no cached models found yet at ${localModel.cacheDir}; missing models may download now`
+  if (!localModel.debug) return
 
+  const modelNames = Object.keys(localModel.models || {})
   const cacheStat = await stat(localModel.cacheDir).catch(() => null)
   const cachedEntries = cacheStat?.isDirectory() ? await countCachedEntries(localModel.cacheDir) : 0
+  const cacheStatus = cachedEntries > 0
+    ? `found ${cachedEntries} cached entr${cachedEntries === 1 ? "y" : "ies"} at ${localModel.cacheDir}`
+    : `no cached models yet at ${localModel.cacheDir}`
 
-  console.info(
-    `🤖 [nuxt-local-model] ${cacheStatus} • 🚀 ${modelNames.length} configured model(s) will load when Nuxt finishes starting • 📦 cache now has ${cachedEntries} entr${cachedEntries === 1 ? "y" : "ies"}`,
+  console.debug(
+    `[nuxt-local-model] ${cacheStatus}; ${modelNames.length} model(s) configured (serverPrewarm=${JSON.stringify(localModel.serverPrewarm)})`,
   )
 })

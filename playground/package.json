@@ -8,11 +8,11 @@
     "preview": "nuxi preview"
   },
   "dependencies": {
-    "@huggingface/transformers": "^3.8.1",
-    "nuxt": "^4.6.1",
+    "@huggingface/transformers": "^4.3.2",
+    "nuxt": "^4.7.1",
     "nuxt-local-model": "file:..",
-    "onnxruntime-node": "^1.21.0",
-    "vue": "^3.5.30"
+    "onnxruntime-node": "1.30.0",
+    "vue": "^3.5.47"
   },
   "trustedDependencies": [
     "@parcel/watcher",

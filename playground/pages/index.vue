@@ -261,7 +261,7 @@ const classifyStatus = ref("Ready")
 const elapsedMs = ref<number | null>(null)
 const classifyResult = ref<ClassifyResponse | null>(null)
 
-watch(sample, (value) => {
+watch(sample, (value: string) => {
   message.value = value
 })
 

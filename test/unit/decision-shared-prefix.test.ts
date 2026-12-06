@@ -149,4 +149,84 @@ describe("shared-prefix adapter mapping", () => {
       fetch: (async () => new Response("no", { status: 404 })) as typeof fetch,
     })).rejects.toThrow(/manifest\.json/)
   })
+
+  it("rejects path traversal in manifest model_file and subdir", async () => {
+    stubRuntime(() => [0])
+    await expect(createDecisionSharedPrefixAdapter({
+      source: "https://example.com/models/triage/",
+      encode,
+      fetch: (async (url: string | URL | Request) => {
+        if (String(url).endsWith("manifest.json")) {
+          return new Response(JSON.stringify({ ...MANIFEST, model_file: "../../secret.onnx" }), { status: 200 })
+        }
+        return fetchStub(String(url))
+      }) as typeof fetch,
+    })).rejects.toThrow(/Unsafe/)
+
+    await expect(createDecisionSharedPrefixAdapter({
+      source: "my-org/my-decision-model",
+      subdir: "../../evil",
+      encode,
+      fetch: (async (url: string | URL | Request) => fetchStub(String(url))) as typeof fetch,
+    })).rejects.toThrow(/Unsafe/)
+  })
+
+  it("uses sep_id fallback on candidate documents and precomputes prompt markers once", async () => {
+    const capturedDocIds: bigint[][] = []
+    const run = vi.fn(async (feeds: Record<string, { data: BigInt64Array; dims: number[] }>) => {
+      capturedDocIds.push(Array.from(feeds.doc_ids.data))
+      const count = feeds.doc_ids.dims[0] ?? 2
+      return {
+        logits: { data: new Float32Array(count * 2), dims: [count, 2] },
+      }
+    })
+    const create = vi.fn(async () => ({ run }))
+    const Tensor = class {
+      dims: number[]
+      constructor(public type: string, public data: unknown, dims?: number[]) {
+        this.dims = dims ?? []
+      }
+    }
+    vi.doMock("onnxruntime-node", () => ({ InferenceSession: { create }, Tensor }))
+
+    const spyEncode = vi.fn(encode)
+    const browserManifest = {
+      tasks: ["choice", "noul"],
+      model_file: "model.onnx",
+      query_length: 64,
+      document_length: 16,
+      cls_id: 101,
+      sep_id: 102,
+      pad_id: 0,
+    }
+
+    const adapter = await createDecisionSharedPrefixAdapter({
+      source: "https://example.com/models/browser/",
+      encode: spyEncode,
+      fetch: (async (url: string | URL | Request) => {
+        if (String(url).endsWith("manifest.json")) {
+          return new Response(JSON.stringify(browserManifest), { status: 200 })
+        }
+        return fetchStub(String(url))
+      }) as typeof fetch,
+    })
+
+    // Markers were precomputed once during adapter init.
+    const markerCallsBefore = spyEncode.mock.calls.filter(([text]) => text === "Instruction: ").length
+    expect(markerCallsBefore).toBe(1)
+
+    await adapter.decide({
+      state: "hello",
+      questions: {
+        q1: { type: "choice", instructions: "pick one", criteria: { a: "alpha", b: "beta" } },
+        q2: { type: "choice", instructions: "pick again", criteria: { x: "x", y: "y" } },
+      },
+    })
+
+    // Markers were NOT re-encoded during decide().
+    const markerCallsAfter = spyEncode.mock.calls.filter(([text]) => text === "Instruction: ").length
+    expect(markerCallsAfter).toBe(1)
+    // Candidate documents end with sep_id (102n), not 0n.
+    expect(capturedDocIds[0]).toContain(102n)
+  })
 })

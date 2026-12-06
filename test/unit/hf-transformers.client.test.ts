@@ -66,7 +66,7 @@ describe("browser prewarm client plugin", () => {
     vi.unstubAllGlobals()
   })
 
-  it("prewarms only configured aliases on mount", async () => {
+  it("defers environment loading and prewarms only configured aliases on mount", async () => {
     const mountedHooks: Array<() => void> = []
     const nuxtApp = {
       hook: vi.fn((name: string, callback: () => void) => {
@@ -76,11 +76,8 @@ describe("browser prewarm client plugin", () => {
 
     await plugin(nuxtApp as never)
 
-    expect(applyLocalModelEnvironment).toHaveBeenCalledWith({
-      cacheDir: "./.ai-models",
-      allowRemoteModels: true,
-      allowLocalModels: false,
-    })
+    // Must not block initial hydration by eagerly importing @huggingface/transformers.
+    expect(applyLocalModelEnvironment).not.toHaveBeenCalled()
     expect(nuxtApp.hook).toHaveBeenCalledWith("app:mounted", expect.any(Function))
 
     mountedHooks[0]?.()
