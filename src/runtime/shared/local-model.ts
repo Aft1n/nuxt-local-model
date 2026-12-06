@@ -19,7 +19,8 @@ import {
   type ResolvedLocalModelRuntimeConfig,
 } from "../utils"
 import { ConcurrencyLimiter, ServerModelPool } from "./server-limiter"
-import { createAsyncTokenQueue, runPipelineStream } from "./stream-helper"
+import { createAsyncTokenQueue } from "./async-queue"
+import { runPipelineStream } from "./stream-helper"
 
 const modelCache = new Map<string, Promise<LocalModelPipeline>>()
 const modelRefs = new Map<Promise<LocalModelPipeline>, number>()

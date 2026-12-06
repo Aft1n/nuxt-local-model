@@ -47,11 +47,6 @@ export interface DecisionModel<TOptions extends DecisionDecideOptions = Decision
   dispose(): Promise<void>
 }
 
-function isServerRuntime() {
-  if (typeof import.meta.server === "boolean") return import.meta.server
-  return typeof window === "undefined"
-}
-
 /**
  * Load a decision model registered under `localModel.decisionModels` in
  * `nuxt.config` and return a judge for it.
@@ -64,7 +59,7 @@ export async function useDecisionModel<TName extends DecisionModelName = Decisio
     localModel?: DecisionRuntimeConfig
     public?: { localModel?: DecisionRuntimeConfig }
   }
-  const sourceConfig = isServerRuntime()
+  const sourceConfig = (import.meta.server || (!import.meta.client && typeof window === "undefined"))
     ? (runtime.localModel ?? runtime.public?.localModel)
     : runtime.public?.localModel
 
@@ -79,7 +74,7 @@ export async function useDecisionModel<TName extends DecisionModelName = Decisio
 
   const key = decisionSessionKey(name, definition, options.adapter)
   const load = () => createDecisionAdapter(definition, options.adapter, {
-    allowCustomSpecifier: isServerRuntime(),
+    allowCustomSpecifier: Boolean(import.meta.server || (!import.meta.client && typeof window === "undefined")),
   })
   const session = options.reload
     ? reloadDecisionSession(key, load)

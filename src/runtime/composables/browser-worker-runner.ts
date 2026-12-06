@@ -6,7 +6,7 @@ import {
   type TransformersProgressEvent,
   updateModelStatus,
 } from "../shared/model-status"
-import { createAsyncTokenQueue } from "../shared/stream-helper"
+import { createAsyncTokenQueue } from "../shared/async-queue"
 
 const workerCache = new Map<string, Promise<LocalModelRunner>>()
 const BROWSER_WORKER_INIT_TIMEOUT_MS = 45_000

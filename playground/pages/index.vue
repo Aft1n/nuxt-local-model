@@ -92,6 +92,7 @@
           {{ classifyBusy ? "Classifying..." : "Classify" }}
         </button>
         <span class="status">{{ classifyStatus }}</span>
+        <span v-if="classifyResult?.cached" class="status">disk cache enabled</span>
         <span v-if="elapsedMs !== null" class="status">{{ elapsedMs }} ms</span>
       </div>
     </section>
@@ -142,10 +143,53 @@
         </div>
       </article>
     </section>
+
+    <section class="panel">
+      <h2>Browser Built-in AI streaming (engine: "browser-ai")</h2>
+      <p class="lede">
+        Imports the modular <code>nuxt-local-model/engines/browser-ai</code> subpath directly
+        (zero Transformers.js or ONNX WASM shipped to the browser) with
+        <code>useLocalModelStatus("browserAi")</code> and <code>.stream()</code>.
+      </p>
+
+      <div class="list">
+        <div class="field">
+          <label for="browser-prompt">Prompt</label>
+          <textarea
+            id="browser-prompt"
+            v-model="browserPrompt"
+            rows="3"
+            placeholder="Ask the browser model something..."
+          />
+        </div>
+      </div>
+
+      <div class="actions">
+        <button class="primary" :disabled="browserBusy || !browserPrompt.trim()" @click="streamBrowserAi">
+          {{ browserBusy ? "Streaming..." : "Stream in browser" }}
+        </button>
+        <span class="status">
+          status: {{ browserModelStatus.status.value }}
+          <template v-if="browserModelStatus.device.value">({{ browserModelStatus.device.value }})</template>
+          · {{ browserModelStatus.progress.value }}%
+        </span>
+      </div>
+
+      <div v-if="browserReply || browserError" class="results">
+        <div class="card">
+          <div class="card-row">
+            <span>{{ browserError ? "Unavailable" : "Streamed reply" }}</span>
+          </div>
+          <p>{{ browserError || browserReply }}</p>
+        </div>
+      </div>
+    </section>
   </main>
 </template>
 
 <script setup lang="ts">
+import { createBrowserAiRunner } from "../../src/runtime/engines/browser-ai"
+
 type NoteItem = {
   id: string
   content: string
@@ -174,6 +218,8 @@ type NoulAnswer = {
 
 type ClassifyResponse = {
   state: string
+  department: "billing" | "technical" | "sales" | "other"
+  cached: boolean
   answers: {
     department: ChoiceAnswer
     wants_refund: NoulAnswer
@@ -283,6 +329,34 @@ async function classifyMessage() {
     classifyStatus.value = error instanceof Error ? error.message : "Classification failed"
   } finally {
     classifyBusy.value = false
+  }
+}
+
+const browserModelStatus = useLocalModelStatus("browserAi")
+const browserPrompt = ref("Summarize why local inference in Nuxt is useful in two sentences.")
+const browserBusy = ref(false)
+const browserReply = ref("")
+const browserError = ref("")
+
+async function streamBrowserAi() {
+  const prompt = browserPrompt.value.trim()
+  if (!prompt || browserBusy.value) return
+  browserBusy.value = true
+  browserReply.value = ""
+  browserError.value = ""
+  try {
+    const model = await createBrowserAiRunner({ name: "browserAi" })
+    if (model.stream) {
+      for await (const chunk of model.stream(prompt)) {
+        browserReply.value += chunk.token
+      }
+    } else {
+      browserReply.value = String(await model(prompt))
+    }
+  } catch (error) {
+    browserError.value = error instanceof Error ? error.message : String(error)
+  } finally {
+    browserBusy.value = false
   }
 }
 </script>

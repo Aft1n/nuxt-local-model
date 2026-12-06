@@ -18,7 +18,11 @@ export default defineEventHandler(async (event) => {
 
   const pendingCount = getPendingDemoNotesCount()
   console.info(`🧪 [playground] embedding ${pendingCount} note${pendingCount === 1 ? "" : "s"} on the server`)
-  const embedder = await getLocalModel("embedding", { pooling: "mean", normalize: true })
+  const embedder = await getLocalModel("embedding", {
+    pooling: "mean",
+    normalize: true,
+    transfer: "typed-array",
+  })
   await embedPendingDemoNotes((content) => embedder(content))
 
   const embedded = getDemoNote(createdNote.id) || createdNote

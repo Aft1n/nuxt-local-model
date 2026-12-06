@@ -25,7 +25,11 @@ export default defineEventHandler(async (event) => {
     return []
   }
 
-  const embedder = await getLocalModel("embedding", { pooling: "mean", normalize: true })
+  const embedder = await getLocalModel("embedding", {
+    pooling: "mean",
+    normalize: true,
+    transfer: "typed-array",
+  })
   await embedPendingDemoNotes((content) => embedder(content))
   const output = await embedder(query)
   const queryEmbedding = toVector(output)

@@ -29,5 +29,14 @@ export default defineEventHandler(async (event) => {
     },
   })
 
-  return { state, answers: result.answers, usage: result.usage }
+  // Narrowed automatically from `questions.department.criteria` without casts.
+  const department: "billing" | "technical" | "sales" | "other" = result.answers.department.choice
+
+  return {
+    state,
+    department,
+    cached: Boolean(bekko.definition.cache),
+    answers: result.answers,
+    usage: result.usage,
+  }
 })

@@ -3,7 +3,7 @@ import { fetchCachedRemoteBytes } from "../shared/decision-cache"
 import { DEFAULT_WEIGHTS_FETCH_TIMEOUT_MS } from "../shared/decision-ort"
 import { assertSafeRelativePath, hasUnsafePathSegment, isHttpUrl } from "../shared/decision-source"
 import { updateModelStatus } from "../shared/model-status"
-import { createAsyncTokenQueue } from "../shared/stream-helper"
+import { createAsyncTokenQueue } from "../shared/async-queue"
 
 export const DEFAULT_WLLAMA_WASM_PATH = "/_nuxt-local-model/wllama-wasm/wllama.wasm"
 

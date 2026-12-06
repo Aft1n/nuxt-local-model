@@ -9,21 +9,6 @@ import { type InternalLocalModelRuntimeConfig, resolveModelDefinition, resolveRu
 
 export { useLocalModelStatus } from "./useLocalModelStatus"
 
-/**
- * Resolve compile-time Nuxt/Vite flags first so Vite/Rollup dead-code-eliminates
- * the opposite branch in client vs server bundles, while still falling back to
- * `process.client` / `process.server` in Node unit tests.
- */
-function isClientRuntime() {
-  if (typeof import.meta.client === "boolean") return import.meta.client
-  return Boolean((process as { client?: boolean }).client)
-}
-
-function isServerRuntime() {
-  if (typeof import.meta.server === "boolean") return import.meta.server
-  return Boolean((process as { server?: boolean }).server)
-}
-
 export async function useLocalModel<TName extends LocalModelName>(
   name: TName,
   callOptions: LocalModelCallOptionsForName<TName> = {} as LocalModelCallOptionsForName<TName>,
@@ -34,7 +19,10 @@ export async function useLocalModel<TName extends LocalModelName>(
   const definition = resolveModelDefinition(name, runtimeConfig)
   const engine = definition.engine ?? "transformers"
 
-  if (isServerRuntime()) {
+  // Inline `import.meta.server` / `import.meta.client` so Vite/Rolldown statically
+  // dead-code-eliminates the server loader from browser bundles (and vice versa)
+  // while falling back to `process.server` / `process.client` in Node unit tests.
+  if (import.meta.server || (!import.meta.client && Boolean((process as { server?: boolean }).server))) {
     const { getLocalModel } = await import("../shared/local-model")
     return getLocalModel(name, callOptions) as Promise<LocalModelResolvedModelForName<TName>>
   }
@@ -83,7 +71,7 @@ export async function useLocalModel<TName extends LocalModelName>(
 
   const pipelineOptions = definition.options || {}
 
-  if (isClientRuntime() && useBrowserWorker) {
+  if ((import.meta.client || (!import.meta.server && Boolean((process as { client?: boolean }).client))) && useBrowserWorker) {
     const key = [name, definition.task, definition.model, runtimeConfig.cacheDir].join("::")
     const { getOrCreateBrowserWorkerRunner } = await import("./browser-worker-runner")
     const runner = await getOrCreateBrowserWorkerRunner(

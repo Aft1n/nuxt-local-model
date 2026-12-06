@@ -251,9 +251,11 @@ type LocalModelKnownPipeline<TTask extends LocalModelTask> =
     : never
 
 export type LocalModelPipelineOptions<TTask extends LocalModelTask = LocalModelTask> =
-  TTask extends keyof LocalModelTaskCallOptionsMap
+  (TTask extends keyof LocalModelTaskCallOptionsMap
     ? LocalModelTaskCallOptionsMap[TTask]
-    : Record<string, unknown>
+    : Record<string, unknown>) & {
+    transfer?: LocalModelTransferMode
+  }
 
 export type LocalModelResolvedModel<TTask extends LocalModelTask = LocalModelTask> =
   ([LocalModelKnownPipeline<TTask>] extends [never]

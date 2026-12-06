@@ -1,6 +1,6 @@
 import type { LocalModelRunner, LocalModelStreamChunk, LocalModelStreamOptions } from "../types"
 import { updateModelStatus } from "../shared/model-status"
-import { createAsyncTokenQueue } from "../shared/stream-helper"
+import { createAsyncTokenQueue } from "../shared/async-queue"
 
 export interface BrowserAiEngineOptions {
   name?: string

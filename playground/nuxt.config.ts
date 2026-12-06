@@ -6,6 +6,12 @@ export default defineNuxtConfig({
   localModel: {
     cacheDir: "./.ai-models",
     serverWorker: true,
+    serverLimits: {
+      maxLoadedModels: 2,
+      idleTimeoutMs: 5 * 60_000,
+      maxConcurrency: 2,
+      queueTimeoutMs: 15_000,
+    },
     browserWorker: false,
     models: {
       embedding: {
@@ -15,6 +21,13 @@ export default defineNuxtConfig({
           dtype: "q8",
         },
       },
+      // Zero-download Chrome Built-in AI (Gemini Nano) in supported browsers.
+      browserAi: {
+        engine: "browser-ai",
+      },
+      // Optional peer engines:
+      // vision: { engine: "litert", source: "/models/mobilenet_v3.tflite", accelerator: "auto" },
+      // localLlm: { engine: "gguf", source: "Qwen/Qwen2.5-0.5B-Instruct-GGUF/qwen2.5-0.5b-instruct-q4_k_m.gguf" },
     },
     decisionModels: {
       triage: {
@@ -22,12 +35,13 @@ export default defineNuxtConfig({
         adapter: "~/decision-adapter",
       },
       // Bekko System One 17M: manifest-directory browser export, fetched from
-      // the Hub on first use. `subdir` picks the export dir (default is onnx/).
+      // the Hub on first use and persisted to `cacheDir` across restarts.
       bekko: {
         source: "hotchpotch/bekko-system-one-v0-17m",
         subdir: "onnx_browser",
         adapter: "shared-prefix",
         revision: "b886a1f9b91f4e8368d7830080d52d955e2c8dfa",
+        cache: true,
       },
     },
   },
